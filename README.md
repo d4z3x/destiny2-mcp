@@ -81,7 +81,8 @@ returns the plan: what moves, what gets replaced, the resulting stats and averag
 it. Nothing happens until it is called again with `confirm=true`, which a client should only do after the user has
 approved that exact plan. It validates the request first (right class, one piece per slot, at most one exotic among
 helmet/gauntlets/chest/legs, nothing on a different character) and stops before equipping if a transfer fails.
-Bungie refuses equips while the character is in an activity.
+Bungie refuses equips while the character is in an activity. If a slot on the character is full, pass
+`vault_item_ids` (unequipped pieces on that character) and they are sent to the vault first; the dry run lists them.
 
 ## Default class
 

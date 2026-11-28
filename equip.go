@@ -20,12 +20,14 @@ type equipPlan struct {
 	Class           string         `json:"class"`
 	Equip           []armorPiece   `json:"will_equip"`
 	AlreadyEquipped []string       `json:"already_equipped,omitempty"`
+	SendToVault     []string       `json:"will_send_to_vault_first,omitempty"`
 	Transfers       []string       `json:"will_move_from_vault,omitempty"`
 	Replacing       []armorPiece   `json:"currently_equipped_being_replaced,omitempty"`
 	UndoItemIDs     []string       `json:"undo_item_ids,omitempty"`
 	FinalStats      map[string]int `json:"resulting_stats"`
 	FinalPower      int            `json:"resulting_avg_power"`
 
+	toVault    []armorPiece
 	toTransfer []armorPiece
 	toEquip    []armorPiece
 }
@@ -33,6 +35,7 @@ type equipPlan struct {
 type equipResult struct {
 	Executed     bool           `json:"executed"`
 	Plan         *equipPlan     `json:"plan"`
+	SentToVault  []string       `json:"sent_to_vault,omitempty"`
 	Transferred  []string       `json:"transferred,omitempty"`
 	EquipResults []equipOutcome `json:"equip_results,omitempty"`
 	Notes        []string       `json:"notes,omitempty"`
@@ -46,9 +49,13 @@ type equipOutcome struct {
 
 // planEquip validates a requested loadout and works out which pieces must move and equip.
 // pieces is every armor piece the player owns; charID/class describe the target character.
-func planEquip(pieces []armorPiece, charID, class string, ids []string) (*equipPlan, error) {
+// vaultIDs are pieces currently on the character (unequipped) to send to the vault first, to make room.
+func planEquip(pieces []armorPiece, charID, class string, ids, vaultIDs []string) (*equipPlan, error) {
 	if len(ids) == 0 || len(ids) > 5 {
 		return nil, fmt.Errorf("item_ids must contain 1 to 5 armor instance IDs")
+	}
+	if len(vaultIDs) > 10 {
+		return nil, fmt.Errorf("vault_item_ids may list at most 10 pieces")
 	}
 	byID := map[string]armorPiece{}
 	for _, p := range pieces {
@@ -71,6 +78,30 @@ func planEquip(pieces []armorPiece, charID, class string, ids []string) (*equipP
 			return nil, fmt.Errorf("%s and %s are both %s pieces", prev.Name, p.Name, p.Slot)
 		}
 		slotWant[p.Slot] = p
+	}
+
+	requested := map[string]bool{}
+	for _, id := range ids {
+		requested[id] = true
+	}
+	seenVault := map[string]bool{}
+	for _, id := range vaultIDs {
+		p, ok := byID[id]
+		switch {
+		case !ok:
+			return nil, fmt.Errorf("vault_item_ids: %s is not an armor piece in this account", id)
+		case p.CharID != charID:
+			return nil, fmt.Errorf("vault_item_ids: %s is not in that character's inventory (%s)", p.Name, p.Location)
+		case p.Equipped:
+			return nil, fmt.Errorf("vault_item_ids: %s is equipped and cannot be sent to the vault", p.Name)
+		case requested[id]:
+			return nil, fmt.Errorf("vault_item_ids: %s is also in item_ids", p.Name)
+		case seenVault[id]:
+			continue
+		}
+		seenVault[id] = true
+		plan.SendToVault = append(plan.SendToVault, p.Name)
+		plan.toVault = append(plan.toVault, p)
 	}
 
 	// What the character wears now, per slot.
@@ -150,6 +181,17 @@ type equipStatusResp struct {
 // runEquip performs the plan: vault -> character transfers, then one bulk equip.
 func (c *Client) runEquip(ctx context.Context, mt int64, plan *equipPlan) (*equipResult, error) {
 	res := &equipResult{Plan: plan}
+	for _, p := range plan.toVault {
+		_, err := c.raw(ctx, "/Destiny2/Actions/Items/TransferItem/", nil, map[string]any{
+			"itemReferenceHash": p.ItemHash, "stackSize": 1, "transferToVault": true,
+			"itemId": p.InstanceID, "characterId": plan.CharacterID, "membershipType": mt,
+		})
+		if err != nil {
+			res.Notes = append(res.Notes, fmt.Sprintf("stopped: could not send %s to the vault: %v", p.Name, err))
+			return res, nil
+		}
+		res.SentToVault = append(res.SentToVault, p.Name)
+	}
 	for _, p := range plan.toTransfer {
 		_, err := c.raw(ctx, "/Destiny2/Actions/Items/TransferItem/", nil, map[string]any{
 			"itemReferenceHash": p.ItemHash, "stackSize": 1, "transferToVault": false,
@@ -193,7 +235,7 @@ func (c *Client) runEquip(ctx context.Context, mt int64, plan *equipPlan) (*equi
 	return res, nil
 }
 
-func (c *Client) equipArmor(ctx context.Context, mt int64, mid, charID, class string, ids []string, confirm bool, notes []string) (string, error) {
+func (c *Client) equipArmor(ctx context.Context, mt int64, mid, charID, class string, ids, vaultIDs []string, confirm bool, notes []string) (string, error) {
 	idx, err := c.armorIndex(ctx, false)
 	if err != nil {
 		return "", err
@@ -220,7 +262,7 @@ func (c *Client) equipArmor(ctx context.Context, mt int64, mid, charID, class st
 		return "", fmt.Errorf("no matching character on this account (character_id=%q class=%q)", charID, class)
 	}
 	pieces, _ := gatherArmor(p, idx.Items)
-	plan, err := planEquip(pieces, found, class, ids)
+	plan, err := planEquip(pieces, found, class, ids, vaultIDs)
 	if err != nil {
 		return "", err
 	}
@@ -253,6 +295,7 @@ func equipTool(c *Client) (mcp.Tool, server.ToolHandlerFunc) {
 		mcp.WithArray("item_ids", mcp.Required(), mcp.WithStringItems(), mcp.Description("Armor instance IDs to equip, at most one per slot")),
 		mcp.WithString("class", mcp.Enum("titan", "hunter", "warlock"), mcp.Description("Target character's class (or give character_id)")),
 		mcp.WithString("character_id", mcp.Description("Target character ID (alternative to class)")),
+		mcp.WithArray("vault_item_ids", mcp.WithStringItems(), mcp.Description("Optional: unequipped pieces on this character to send to the vault first, to make room when a slot is full")),
 		mcp.WithBoolean("confirm", mcp.Description("false (default) = dry run; true = actually move and equip")),
 	)
 	h := func(ctx context.Context, r mcp.CallToolRequest) (*mcp.CallToolResult, error) {
@@ -297,7 +340,17 @@ func equipTool(c *Client) (mcp.Tool, server.ToolHandlerFunc) {
 			return fail(fmt.Errorf("class must be titan, hunter or warlock"))
 		}
 		confirm, _ := a["confirm"].(bool)
-		out, err := c.equipArmor(ctx, mt, mid, charID, class, ids, confirm, notes)
+		var vaultIDs []string
+		rawV, _ := a["vault_item_ids"].([]any)
+		for _, v := range rawV {
+			s, _ := v.(string)
+			s = strings.TrimSpace(s)
+			if !idRe.MatchString(s) {
+				return fail(fmt.Errorf("vault_item_ids must be numeric instance IDs"))
+			}
+			vaultIDs = append(vaultIDs, s)
+		}
+		out, err := c.equipArmor(ctx, mt, mid, charID, class, ids, vaultIDs, confirm, notes)
 		if err != nil {
 			return fail(err)
 		}

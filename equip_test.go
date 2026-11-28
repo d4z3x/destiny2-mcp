@@ -37,7 +37,7 @@ func equipFixture() []armorPiece {
 }
 
 func TestPlanEquipHappyPath(t *testing.T) {
-	plan, err := planEquip(equipFixture(), "C1", "titan", []string{"20", "21", "22"})
+	plan, err := planEquip(equipFixture(), "C1", "titan", []string{"20", "21", "22"}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -77,22 +77,22 @@ func TestPlanEquipValidation(t *testing.T) {
 		{"too many", []string{"20", "21", "22", "12", "14", "32"}, "1 to 5"},
 	}
 	for _, c := range cases {
-		if _, err := planEquip(equipFixture(), "C1", "titan", c.ids); err == nil || !strings.Contains(err.Error(), c.want) {
+		if _, err := planEquip(equipFixture(), "C1", "titan", c.ids, nil); err == nil || !strings.Contains(err.Error(), c.want) {
 			t.Errorf("%s: err=%v, want %q", c.name, err, c.want)
 		}
 	}
 	// Replacing the exotic helmet in the same request makes an exotic gauntlet legal.
-	if _, err := planEquip(equipFixture(), "C1", "titan", []string{"20", "21"}); err != nil {
+	if _, err := planEquip(equipFixture(), "C1", "titan", []string{"20", "21"}, nil); err != nil {
 		t.Errorf("swap exotic: %v", err)
 	}
 	// Class-agnostic pieces are allowed.
-	if _, err := planEquip(equipFixture(), "C1", "titan", []string{"32"}); err != nil {
+	if _, err := planEquip(equipFixture(), "C1", "titan", []string{"32"}, nil); err != nil {
 		t.Errorf("class-agnostic: %v", err)
 	}
 }
 
 func TestPlanEquipAlreadyEquipped(t *testing.T) {
-	plan, err := planEquip(equipFixture(), "C1", "titan", []string{"11"})
+	plan, err := planEquip(equipFixture(), "C1", "titan", []string{"11"}, nil)
 	if err != nil || len(plan.toEquip) != 0 || len(plan.AlreadyEquipped) != 1 || len(plan.UndoItemIDs) != 0 {
 		t.Fatalf("already equipped: %+v %v", plan, err)
 	}
@@ -143,7 +143,7 @@ func fakeActions(t *testing.T, log *reqLog, transferFail string, equipStatuses m
 func TestRunEquipOrderAndBodies(t *testing.T) {
 	var log reqLog
 	c := fakeActions(t, &log, "", map[string]int{"22": 1623})
-	plan, err := planEquip(equipFixture(), "C1", "titan", []string{"20", "21", "22"})
+	plan, err := planEquip(equipFixture(), "C1", "titan", []string{"20", "21", "22"}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -184,7 +184,7 @@ func TestRunEquipOrderAndBodies(t *testing.T) {
 func TestRunEquipStopsWhenTransferFails(t *testing.T) {
 	var log reqLog
 	c := fakeActions(t, &log, "21", nil)
-	plan, _ := planEquip(equipFixture(), "C1", "titan", []string{"20", "21"})
+	plan, _ := planEquip(equipFixture(), "C1", "titan", []string{"20", "21"}, nil)
 	res, err := c.runEquip(context.Background(), 2, plan)
 	if err != nil {
 		t.Fatal(err)
@@ -211,5 +211,54 @@ func TestDefaultClass(t *testing.T) {
 	t.Setenv("BUNGIE_DEFAULT_CLASS", "")
 	if defaultClass() != "" {
 		t.Error("unset should be empty")
+	}
+}
+
+func TestPlanEquipVaultFirstValidation(t *testing.T) {
+	plan, err := planEquip(equipFixture(), "C1", "titan", []string{"20"}, []string{"22"})
+	if err != nil || len(plan.toVault) != 1 || plan.toVault[0].InstanceID != "22" || len(plan.SendToVault) != 1 {
+		t.Fatalf("vault plan: %+v %v", plan, err)
+	}
+	cases := []struct {
+		name  string
+		ids   []string
+		vault []string
+		want  string
+	}{
+		{"equipped piece", []string{"20"}, []string{"11"}, "equipped"},
+		{"already in vault", []string{"20"}, []string{"21"}, "not in that character"},
+		{"other character", []string{"20"}, []string{"31"}, "not in that character"},
+		{"unknown", []string{"20"}, []string{"999"}, "not an armor piece"},
+		{"also being equipped", []string{"22"}, []string{"22"}, "also in item_ids"},
+	}
+	for _, c := range cases {
+		if _, err := planEquip(equipFixture(), "C1", "titan", c.ids, c.vault); err == nil || !strings.Contains(err.Error(), c.want) {
+			t.Errorf("%s: err=%v, want %q", c.name, err, c.want)
+		}
+	}
+}
+
+func TestRunEquipSendsToVaultBeforeTransfers(t *testing.T) {
+	var log reqLog
+	c := fakeActions(t, &log, "", nil)
+	plan, err := planEquip(equipFixture(), "C1", "titan", []string{"20"}, []string{"22"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	res, err := c.runEquip(context.Background(), 2, plan)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(log.paths) != 3 || !strings.HasSuffix(log.paths[0], "/TransferItem/") || !strings.HasSuffix(log.paths[2], "/EquipItems/") {
+		t.Fatalf("calls: %v", log.paths)
+	}
+	if log.body[0]["itemId"] != "22" || log.body[0]["transferToVault"] != true {
+		t.Fatalf("first call must send item 22 to the vault: %v", log.body[0])
+	}
+	if log.body[1]["itemId"] != "20" || log.body[1]["transferToVault"] != false {
+		t.Fatalf("second call must bring item 20 out: %v", log.body[1])
+	}
+	if len(res.SentToVault) != 1 || !res.Executed {
+		t.Fatalf("result: %+v", res)
 	}
 }
