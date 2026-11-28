@@ -14,8 +14,8 @@ jobs:
   test:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
         with:
           go-version-file: go.mod
       - name: Check formatting
@@ -36,8 +36,8 @@ jobs:
           - { goos: linux, goarch: arm64 }
           - { goos: windows, goarch: amd64 }
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
         with:
           go-version-file: go.mod
       - name: Build and package
@@ -56,22 +56,21 @@ jobs:
           cd dist
           if [ "$GOOS" = windows ]; then zip -q -r "$name.zip" "$name"; else tar -czf "$name.tar.gz" "$name"; fi
           rm -r "$name"
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: destiny2-mcp-${{ matrix.goos }}-${{ matrix.goarch }}
           path: dist/*
           if-no-files-found: error
 
   release:
-    # Only for tag pushes, never for manual runs.
-    if: github.ref_type == 'tag'
+    # Tag pushes publish. Manual runs go through every step except the publish itself.
     needs: build
     runs-on: ubuntu-latest
     permissions:
       contents: write
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/download-artifact@v4
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
         with:
           path: artifacts
           merge-multiple: true
@@ -80,7 +79,13 @@ jobs:
         run: sha256sum * > checksums.txt && cat checksums.txt
       - name: Release notes
         run: sed "s/VERSION/${GITHUB_REF_NAME}/g" .github/release-notes.md > notes.md
+      - name: Dry run (manual runs only; nothing is published)
+        if: github.ref_type != 'tag'
+        run: |
+          echo "Would publish ${GITHUB_REF_NAME} with:"; ls -l artifacts
+          echo "---- notes ----"; cat notes.md
       - name: Publish
+        if: github.ref_type == 'tag'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
