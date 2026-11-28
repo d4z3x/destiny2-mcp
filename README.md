@@ -1,0 +1,89 @@
+# destiny2-mcp
+
+MCP server for the Bungie.net Destiny 2 API, read-only except `equip_armor` (18 API tools plus `get_auth_status`, `list_armor`, `best_armor_set` and `equip_armor`: profiles, characters, items, Bungie Name search, activity
+history, manifest definitions, milestones, vendors, historical stats, leaderboards, clans, PGCR).
+
+Go port of [DevNvll/destiny-mcp](https://github.com/DevNvll/destiny-mcp) (MIT; see [LICENSE](LICENSE)). stdio only, so no WebSocket listener.
+All ID/path arguments are validated and escaped, and requests are rate-limited to 25 per 10s. The only outbound
+traffic is to `www.bungie.net` (the API, plus the public manifest file used by `list_armor`).
+
+Env: `BUNGIE_API_KEY` (required, free at https://www.bungie.net/en/Application)
+
+## Install
+
+```sh
+go install github.com/d4z3x/destiny2-mcp@latest      # or: go build -o destiny2-mcp .
+```
+
+Add it to an MCP client (Claude Desktop / Claude Code style config):
+
+```json
+{
+  "mcpServers": {
+    "destiny2": {
+      "command": "destiny2-mcp",
+      "env": { "BUNGIE_API_KEY": "your-key", "BUNGIE_DEFAULT_CLASS": "titan" }
+    }
+  }
+}
+```
+
+## Optional: OAuth (vault and inventories)
+
+Without OAuth only public data works. Your vault (component 102) and character inventories (201) are private and
+need you to sign in once. Equipped gear (205) is public.
+
+1. On your app at bungie.net/en/Application: set **OAuth Client Type** to *Confidential*, add an **https Redirect
+   URL** (it doesn't need to serve anything), and tick **Read your Destiny 2 information**.
+2. Set `BUNGIE_CLIENT_ID`, `BUNGIE_CLIENT_SECRET` and, optionally, `BUNGIE_TOKEN_FILE`
+   (default `~/.destiny2-mcp-token.json`, written with mode 0600) in the server's env.
+3. Run `destiny2-mcp auth` to get a sign-in URL, approve it in a browser, then run
+   `destiny2-mcp auth '<full URL your browser ends up on>'` to save the token.
+
+The server refreshes the access token automatically (refresh tokens last about 90 days; after that re-run
+`auth`). The `get_auth_status` tool reports whether you're signed in, and never returns a token. The scope is
+read-only: nothing can move or equip items.
+
+Build: `go build -o destiny2-mcp .`
+
+## list_armor
+
+One call returns every armor piece (vault, character inventories, equipped) with its six stats, location and power,
+filtered and sorted server-side: `class`, `slot`, `tier`, `min_total`, `min_<stat>`, `sort_by`, `limit`. Item names,
+classes and slots come from Bungie's manifest; the armor-only index is cached under `BUNGIE_CACHE_DIR`
+(default: the user cache dir) and rebuilt when the game's manifest version changes (checked at most daily, or with
+`refresh`). The first call after install downloads the manifest once. Vault and unequipped gear need OAuth.
+Stat names are the classic ones; in-game (Armor 3.0) they read mobility=Weapons, resilience=Health,
+recovery=Class, discipline=Grenade, intellect=Super, strength=Melee.
+
+## best_armor_set
+
+Finds the best five-piece loadout (one per slot) for a class. A character's stat is the sum of its five pieces, so
+`min_<stat>` here is a character-level target (e.g. `min_resilience=100`); results are ranked by `maximize`
+(stats in priority order). At most one exotic among helmet/gauntlets/chest/legs (an exotic class item is allowed in
+addition); `exclude_exotic` and `require_exotic` (name substring) are supported. Each piece's stats include its
+current mods; subclass fragments are not counted. If the targets can't be met together it reports the per-stat upper
+bound. The search prunes dominated pieces and caps candidates per slot, and is tested against brute force.
+
+## Cross-save redirect
+
+With cross-save only one platform profile (the primary) holds the real gear; the others are empty shadows. If
+`list_armor`, `best_armor_set`, `get_destiny_profile`, `get_destiny_character` or `get_destiny_item` is given a
+shadow profile, the server looks up the primary via `LinkedProfiles` (cached per process), uses it instead, and
+says so in the result `notes` (armor tools) or on stderr (the others). It fails open: if the lookup errors, the
+original profile is used. The other tools are untouched.
+
+## equip_armor (changes the game)
+
+Moves armor out of the vault to a character and equips it. It is the only tool that changes anything. It needs the
+"Move or equip Destiny gear" scope on your Bungie app and a signed-in token. The default is a **dry run** that
+returns the plan: what moves, what gets replaced, the resulting stats and average power, and the item IDs that undo
+it. Nothing happens until it is called again with `confirm=true`, which a client should only do after the user has
+approved that exact plan. It validates the request first (right class, one piece per slot, at most one exotic among
+helmet/gauntlets/chest/legs, nothing on a different character) and stops before equipping if a transfer fails.
+Bungie refuses equips while the character is in an activity.
+
+## Default class
+
+Set `BUNGIE_DEFAULT_CLASS` (`titan`, `hunter` or `warlock`) and `list_armor`, `best_armor_set` and `equip_armor`
+use it when a call doesn't name a class. `list_armor` accepts `class: "all"` to see every class.
