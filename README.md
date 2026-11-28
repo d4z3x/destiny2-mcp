@@ -9,6 +9,8 @@ traffic is to `www.bungie.net` (the API, plus the public manifest file used by `
 
 Env: `BUNGIE_API_KEY` (required, free at https://www.bungie.net/en/Application)
 
+`destiny2-mcp --version` prints the version (release builds report their tag; local builds report `dev`).
+
 ## Install
 
 ```sh

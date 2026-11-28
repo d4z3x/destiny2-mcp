@@ -456,6 +456,10 @@ func tools() []tool {
 }
 
 func main() {
+	if versionRequested(os.Args[1:]) {
+		fmt.Println(versionLine())
+		return
+	}
 	if len(os.Args) > 1 && os.Args[1] == "auth" {
 		os.Exit(runAuth(os.Args[2:]))
 	}
@@ -465,7 +469,7 @@ func main() {
 	}
 	ts := newTokenSource(key)
 	c := &Client{key: key, http: &http.Client{Timeout: 30 * time.Second}, lim: &limiter{max: 25, window: 10 * time.Second}, auth: ts}
-	s := server.NewMCPServer("destiny2-mcp", "1.0.0", server.WithToolCapabilities(false))
+	s := server.NewMCPServer("destiny2-mcp", buildVersion(), server.WithToolCapabilities(false))
 
 	s.AddTool(armorTool(c))
 	s.AddTool(armorSetTool(c))
