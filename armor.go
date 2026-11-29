@@ -14,7 +14,6 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
-	"strconv"
 	"strings"
 	"time"
 
@@ -46,49 +45,17 @@ type armorDef struct {
 	Tier  string `json:"t"`
 }
 
-type armorIndex struct {
-	Version string              `json:"version"`
-	Built   time.Time           `json:"built"`
-	Items   map[uint32]armorDef `json:"items"`
-}
+// indexFormat is bumped when the cached index gains fields, so an older cache is rebuilt.
+const indexFormat = 3
 
-// parseArmorIndex streams the (very large) item definition file and keeps only armor.
-func parseArmorIndex(r io.Reader) (map[uint32]armorDef, error) {
-	dec := json.NewDecoder(r)
-	if t, err := dec.Token(); err != nil || t != json.Delim('{') {
-		return nil, fmt.Errorf("item definitions: expected a JSON object")
-	}
-	out := map[uint32]armorDef{}
-	for dec.More() {
-		kt, err := dec.Token()
-		if err != nil {
-			return nil, err
-		}
-		key, _ := kt.(string)
-		var d struct {
-			DisplayProperties struct {
-				Name string `json:"name"`
-			} `json:"displayProperties"`
-			ItemType    int `json:"itemType"`
-			ItemSubType int `json:"itemSubType"`
-			ClassType   int `json:"classType"`
-			Inventory   struct {
-				TierTypeName string `json:"tierTypeName"`
-			} `json:"inventory"`
-		}
-		if err := dec.Decode(&d); err != nil {
-			return nil, err
-		}
-		if d.ItemType != armorItemType {
-			continue
-		}
-		h, err := strconv.ParseUint(key, 10, 32)
-		if err != nil {
-			continue
-		}
-		out[uint32(h)] = armorDef{Name: d.DisplayProperties.Name, Class: d.ClassType, Slot: d.ItemSubType, Tier: d.Inventory.TierTypeName}
-	}
-	return out, nil
+type armorIndex struct {
+	Format    int                  `json:"format"`
+	Version   string               `json:"version"`
+	Built     time.Time            `json:"built"`
+	Items     map[uint32]armorDef  `json:"items"`
+	Weapons   map[uint32]weaponDef `json:"weapons,omitempty"`
+	Perks     map[uint32]uint32    `json:"perks,omitempty"`      // plug hash -> equivalence class (same name + category)
+	PerkNames map[uint32]string    `json:"perk_names,omitempty"` // equivalence class -> perk name
 }
 
 func cacheFile() string {
@@ -109,7 +76,7 @@ func loadArmorIndex(path string) *armorIndex {
 		return nil
 	}
 	var ix armorIndex
-	if json.Unmarshal(b, &ix) != nil || len(ix.Items) == 0 {
+	if json.Unmarshal(b, &ix) != nil || len(ix.Items) == 0 || ix.Format < indexFormat {
 		return nil
 	}
 	return &ix
@@ -179,14 +146,15 @@ func (c *Client) armorIndex(ctx context.Context, refresh bool) (*armorIndex, err
 	if resp.StatusCode != 200 {
 		return nil, fmt.Errorf("manifest download: HTTP %d", resp.StatusCode)
 	}
-	items, err := parseArmorIndex(io.LimitReader(resp.Body, 1<<30))
+	parsed, err := parseItemIndex(io.LimitReader(resp.Body, 1<<30))
 	if err != nil {
 		return nil, fmt.Errorf("manifest parse: %w", err)
 	}
-	if len(items) == 0 {
+	if len(parsed.Armor) == 0 {
 		return nil, fmt.Errorf("manifest parse: no armor found")
 	}
-	c.idx = &armorIndex{Version: mf.Response.Version, Built: time.Now(), Items: items}
+	c.idx = &armorIndex{Format: indexFormat, Version: mf.Response.Version, Built: time.Now(),
+		Items: parsed.Armor, Weapons: parsed.Weapons, Perks: parsed.Perks, PerkNames: parsed.PerkNames}
 	if err := saveArmorIndex(path, c.idx); err != nil {
 		fmt.Fprintln(os.Stderr, "warning: cannot cache armor index:", err)
 	}
@@ -198,6 +166,7 @@ func (c *Client) armorIndex(ctx context.Context, refresh bool) (*armorIndex, err
 type invItem struct {
 	ItemHash   uint32 `json:"itemHash"`
 	InstanceID string `json:"itemInstanceId"`
+	BucketHash uint32 `json:"bucketHash"`
 }
 type itemList struct {
 	Items []invItem `json:"items"`
@@ -236,6 +205,20 @@ type profileResp struct {
 					} `json:"stats"`
 				} `json:"data"`
 			} `json:"stats"`
+			Sockets struct {
+				Data map[string]struct {
+					Sockets []struct {
+						PlugHash uint32 `json:"plugHash"`
+					} `json:"sockets"`
+				} `json:"data"`
+			} `json:"sockets"`
+			ReusablePlugs struct {
+				Data map[string]struct {
+					Plugs map[string][]struct {
+						PlugItemHash uint32 `json:"plugItemHash"`
+					} `json:"plugs"`
+				} `json:"data"`
+			} `json:"reusablePlugs"`
 		} `json:"itemComponents"`
 	} `json:"Response"`
 }
@@ -258,9 +241,10 @@ type armorPiece struct {
 	Total      int            `json:"total"`
 
 	// Used by equip_armor; not part of the JSON output.
-	ItemHash uint32 `json:"-"`
-	CharID   string `json:"-"` // "" = vault
-	Equipped bool   `json:"-"`
+	ItemHash   uint32 `json:"-"`
+	CharID     string `json:"-"` // "" = vault
+	Equipped   bool   `json:"-"`
+	Postmaster bool   `json:"-"` // in the Postmaster (Lost Items); can't be equipped until pulled out
 }
 
 type armorResult struct {
@@ -274,43 +258,7 @@ type armorResult struct {
 // gatherArmor returns every armor piece that has stats (de-duplicated), plus privacy notes.
 func gatherArmor(p *profileResp, idx map[uint32]armorDef) ([]armorPiece, []string) {
 	r := &p.Response
-	type src struct {
-		it       invItem
-		loc, cid string
-		equipped bool
-	}
-	var all []src
-	for _, it := range r.ProfileInventory.Data.Items {
-		all = append(all, src{it: it, loc: "vault"})
-	}
-	cls := func(cid string) string {
-		if c, ok := r.Characters.Data[cid]; ok {
-			if n, ok := classNames[c.ClassType]; ok {
-				return n
-			}
-		}
-		return "character " + cid
-	}
-	cids := make([]string, 0, len(r.CharacterInventories.Data))
-	for cid := range r.CharacterInventories.Data {
-		cids = append(cids, cid)
-	}
-	sort.Strings(cids)
-	for _, cid := range cids {
-		for _, it := range r.CharacterInventories.Data[cid].Items {
-			all = append(all, src{it: it, loc: cls(cid) + " inventory", cid: cid})
-		}
-	}
-	cids = cids[:0]
-	for cid := range r.CharacterEquipment.Data {
-		cids = append(cids, cid)
-	}
-	sort.Strings(cids)
-	for _, cid := range cids {
-		for _, it := range r.CharacterEquipment.Data[cid].Items {
-			all = append(all, src{it: it, loc: cls(cid) + " equipped", cid: cid, equipped: true})
-		}
-	}
+	all := listSources(p)
 
 	var notes []string
 	if len(r.ProfileInventory.Data.Items) == 0 && r.ProfileInventory.Privacy == 2 {
@@ -334,7 +282,7 @@ func gatherArmor(p *profileResp, idx map[uint32]armorDef) ([]armorPiece, []strin
 		seen[s.it.InstanceID] = true
 		pc := armorPiece{Name: def.Name, Tier: def.Tier, Location: s.loc, InstanceID: s.it.InstanceID,
 			Stats: map[string]int{}, Class: "any", Slot: slotNames[def.Slot],
-			ItemHash: s.it.ItemHash, CharID: s.cid, Equipped: s.equipped}
+			ItemHash: s.it.ItemHash, CharID: s.cid, Equipped: s.equipped, Postmaster: s.postmaster}
 		if n, ok := classNames[def.Class]; ok {
 			pc.Class = n
 		}
@@ -431,8 +379,13 @@ func (c *Client) listArmor(ctx context.Context, mt int64, mid string, q armorQue
 
 // fetchProfileForArmor loads vault, character inventories, equipment, characters, instances and stats.
 func (c *Client) fetchProfileForArmor(ctx context.Context, mt int64, mid string) (*profileResp, error) {
+	return c.fetchProfile(ctx, mt, mid, "102,200,201,205,300,304")
+}
+
+// fetchProfile loads the given profile components (comma-separated) into profileResp.
+func (c *Client) fetchProfile(ctx context.Context, mt int64, mid, components string) (*profileResp, error) {
 	data, err := c.raw(ctx, fmt.Sprintf("/Destiny2/%d/Profile/%s/", mt, mid),
-		url.Values{"components": {"102,200,201,205,300,304"}}, nil)
+		url.Values{"components": {components}}, nil)
 	if err != nil {
 		return nil, err
 	}

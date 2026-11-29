@@ -76,6 +76,11 @@ type Client struct {
 
 	primMu  sync.Mutex
 	primary map[string]primaryInfo // cross-save lookups, keyed "type:id"
+
+	wlMu  sync.Mutex
+	wl    *wishlist // parsed wish list for review_weapons
+	wlSrc string
+	wlAt  time.Time
 }
 
 // call performs a GET (body == nil) or a JSON POST (body != nil) and returns indented JSON.
@@ -474,6 +479,8 @@ func main() {
 	s.AddTool(armorTool(c))
 	s.AddTool(armorSetTool(c))
 	s.AddTool(equipTool(c))
+	s.AddTool(reviewArmorTool(c))
+	s.AddTool(reviewWeaponsTool(c))
 	// Warm the armor index in the background so the first list_armor call is fast.
 	go func() { _, _ = c.armorIndex(context.Background(), false) }()
 

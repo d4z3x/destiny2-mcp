@@ -68,6 +68,9 @@ func planEquip(pieces []armorPiece, charID, class string, ids, vaultIDs []string
 		if !ok {
 			return nil, fmt.Errorf("item %s is not an armor piece in this account", id)
 		}
+		if p.Postmaster {
+			return nil, fmt.Errorf("%s is in the Postmaster; pull it out in game first", p.Name)
+		}
 		if p.Class != class && p.Class != "any" {
 			return nil, fmt.Errorf("%s is %s armor, not %s", p.Name, p.Class, class)
 		}
@@ -90,6 +93,8 @@ func planEquip(pieces []armorPiece, charID, class string, ids, vaultIDs []string
 		switch {
 		case !ok:
 			return nil, fmt.Errorf("vault_item_ids: %s is not an armor piece in this account", id)
+		case p.Postmaster:
+			return nil, fmt.Errorf("vault_item_ids: %s is in the Postmaster; pull it out in game first", p.Name)
 		case p.CharID != charID:
 			return nil, fmt.Errorf("vault_item_ids: %s is not in that character's inventory (%s)", p.Name, p.Location)
 		case p.Equipped:

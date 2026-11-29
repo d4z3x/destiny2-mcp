@@ -1,11 +1,11 @@
 # destiny2-mcp
 
-MCP server for the Bungie.net Destiny 2 API, read-only except `equip_armor` (18 API tools plus `get_auth_status`, `list_armor`, `best_armor_set` and `equip_armor`: profiles, characters, items, Bungie Name search, activity
+MCP server for the Bungie.net Destiny 2 API, read-only except `equip_armor` (18 API tools plus `get_auth_status`, `list_armor`, `best_armor_set`, `review_armor`, `review_weapons` and `equip_armor`: profiles, characters, items, Bungie Name search, activity
 history, manifest definitions, milestones, vendors, historical stats, leaderboards, clans, PGCR).
 
 Go port of [DevNvll/destiny-mcp](https://github.com/DevNvll/destiny-mcp) (MIT; see [LICENSE](LICENSE)). stdio only, so no WebSocket listener.
 All ID/path arguments are validated and escaped, and requests are rate-limited to 25 per 10s. The only outbound
-traffic is to `www.bungie.net` (the API, plus the public manifest file used by `list_armor`).
+traffic is to `www.bungie.net` (the API, plus the public manifest file used by the armor/weapon tools) and, only for `review_weapons`, the wish list URL.
 
 Env: `BUNGIE_API_KEY` (required, free at https://www.bungie.net/en/Application)
 
@@ -90,3 +90,26 @@ Bungie refuses equips while the character is in an activity. If a slot on the ch
 
 Set `BUNGIE_DEFAULT_CLASS` (`titan`, `hunter` or `warlock`) and `list_armor`, `best_armor_set` and `equip_armor`
 use it when a call doesn't name a class. `list_armor` accepts `class: "all"` to see every class.
+
+## Cleaning out your vault: review_weapons and review_armor
+
+Both are read-only. They cover the vault, every character's inventory, the **Postmaster** and equipped gear, and
+never move, lock or delete anything. (Neither the Bungie API nor DIM can dismantle for you; you do that in game.)
+
+**review_weapons** compares your weapons with a DIM wish list of community god rolls. The default list is
+[Choosy Voltron](https://github.com/48klocs/dim-wish-list-sources); set `BUNGIE_WISHLIST_URL` to any DIM wish list
+URL or local file to use another (this adds raw.githubusercontent.com as a host the server contacts; the list is
+cached on disk for 24h). It reports each weapon as `god_roll`, `not_god_roll` or `not_covered` (the list has no
+entry, which doesn't mean the roll is bad), and for every `not_god_roll` it names the perks the closest list roll
+has that yours lacks. `mode` can be `pve` or `pvp`. Perks are compared by name and category, so Enhanced and base
+versions count as the same perk; weapons reissued under a new hash are matched by name and flagged
+`matched_by: name` (lower confidence). Equipped weapons are counted but never judged.
+
+**review_armor** sorts armor per class into `keep`, `spare` and `dominated`. A piece is *dominated* when another
+piece in the same slot is at least as good in all six stats (exotics are only compared with the same exotic); the
+listing shows what beats it, with its Power. *Keep* means it appears in a best set for some stat goal (every
+combination of three stats at 100, plus each stat on its own) or is equipped; *spare* is everything else. It looks at
+stats only, so armor set bonuses and tuning are not considered.
+
+**In DIM itself:** once a wish list is loaded (Settings → Wish List), `is:weapon -is:wishlist -is:wishlistunknown`
+finds weapons the list covers where your roll isn't on it, and `is:wishlistunknown` finds weapons the list doesn't cover.
