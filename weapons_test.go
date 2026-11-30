@@ -190,8 +190,23 @@ func TestGatherWeaponsAndReview(t *testing.T) {
 
 	wl := &wishlist{lines: 1, rules: map[uint32][]wlRule{100: {{perks: []uint32{1, 2}}}}}
 	rev := reviewWeaponPieces(ws, wl, idx, 0, 100)
-	if rev.Summary[wvGod] != 1 || rev.Summary[wvNotGod] != 1 || rev.Summary[wvNotCovered] != 1 || rev.Summary["equipped_not_judged"] != 1 {
-		t.Fatalf("summary: %v", rev.Summary)
+	if rev.Summary[wvGod] != 1 || rev.Summary[wvNotGod] != 1 || rev.Summary[wvNotCovered] != 1 {
+		t.Fatalf("summary should exclude equipped weapons: %v", rev.Summary)
+	}
+	// The equipped weapon (instance 3, perk 1 only) is judged and listed with its details, not hidden.
+	if len(rev.Equipped) != 1 || rev.Equipped[0].InstanceID != "3" || !rev.Equipped[0].Equipped {
+		t.Fatalf("equipped list: %+v", rev.Equipped)
+	}
+	if rev.Equipped[0].Verdict != wvNotGod || rev.EquippedSummary[wvNotGod] != 1 {
+		t.Fatalf("equipped verdict: %+v / %v", rev.Equipped[0], rev.EquippedSummary)
+	}
+	if len(rev.Equipped[0].ActivePerks) == 0 {
+		t.Errorf("equipped weapon should show its active perks: %+v", rev.Equipped[0])
+	}
+	for _, w := range rev.NotGod {
+		if w.equipped {
+			t.Error("equipped weapons must not appear in the review lists")
+		}
 	}
 	if len(rev.NotGod) != 1 || rev.NotGod[0].InstanceID != "2" || rev.NotGod[0].Location != "titan postmaster" {
 		t.Fatalf("not god: %+v", rev.NotGod)

@@ -106,7 +106,9 @@ versions count as the same perk. Pass `weapon` (e.g. `"Pluperfect"`; partial nam
 weapon: every owned copy, equipped ones included, with its location, power, selected perks (`active_perks`), all
 perks it can swap to, the list roll it satisfies (`matched_roll`, `matched_notes`, `active_is_god_roll`) or the
 perks the closest roll has that it lacks; weapons reissued under a new hash are matched by name and flagged
-`matched_by: name` (lower confidence). Equipped weapons are counted but never judged.
+`matched_by: name` (lower confidence). Equipped weapons are judged too and listed separately under `equipped`, with
+their active and available perks; they are kept out of the summary and review lists, which are about what you might
+dismantle. On a `god_roll` weapon, `active_is_god_roll: false` means the roll is among its options but not selected.
 
 **find_god_rolls** looks up the god rolls for one weapon by name (`weapon: "Fatebringer"`), from the same wish list,
 with no account or sign-in needed. Each roll in the result is a set of perk names (a copy needs all of them), with

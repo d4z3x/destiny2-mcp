@@ -49,6 +49,32 @@ func knownPerkNames(idx *armorIndex, hashes []uint32) []string {
 }
 
 // lookupWeaponCopies judges every owned copy of the weapons matching query.
+// describeCopy builds the detailed view of one weapon copy: its verdict, active and available perks, and the
+// list roll it satisfies. w must already have been through judgeWeapon.
+func describeCopy(w *weaponPiece, verdict string, idx *armorIndex) weaponCopy {
+	c := weaponCopy{weaponPiece: *w, Verdict: verdict, Equipped: w.equipped}
+	c.ActivePerks = knownPerkNames(idx, w.active)
+	c.AllPerks = knownPerkNames(idx, w.allPlugs)
+	if w.matched != nil {
+		for _, p := range w.matched.perks {
+			c.MatchedRoll = append(c.MatchedRoll, perkName(idx, p))
+		}
+		c.MatchedNotes = w.matched.notes
+		active := map[uint64]bool{}
+		for _, h := range w.active {
+			active[perkKey(idx, h)] = true
+		}
+		ok := true
+		for _, p := range w.matched.perks {
+			if !active[perkKey(idx, p)] {
+				ok = false
+			}
+		}
+		c.ActiveIsGodRoll = &ok
+	}
+	return c
+}
+
 func lookupWeaponCopies(weapons []weaponPiece, wl *wishlist, idx *armorIndex, mode uint8, query string) weaponLookup {
 	names := map[string]bool{}
 	for _, w := range weapons {
@@ -72,26 +98,7 @@ func lookupWeaponCopies(weapons []weaponPiece, wl *wishlist, idx *armorIndex, mo
 			continue
 		}
 		v := judgeWeapon(w, wl, idx, byName, mode)
-		c := weaponCopy{weaponPiece: *w, Verdict: v, Equipped: w.equipped}
-		c.ActivePerks = knownPerkNames(idx, w.active)
-		c.AllPerks = knownPerkNames(idx, w.allPlugs)
-		if w.matched != nil {
-			for _, p := range w.matched.perks {
-				c.MatchedRoll = append(c.MatchedRoll, perkName(idx, p))
-			}
-			c.MatchedNotes = w.matched.notes
-			active := map[uint64]bool{}
-			for _, h := range w.active {
-				active[perkKey(idx, h)] = true
-			}
-			ok := true
-			for _, p := range w.matched.perks {
-				if !active[perkKey(idx, p)] {
-					ok = false
-				}
-			}
-			c.ActiveIsGodRoll = &ok
-		}
+		c := describeCopy(w, v, idx)
 		res.Copies = append(res.Copies, c)
 		res.Summary[v]++
 	}

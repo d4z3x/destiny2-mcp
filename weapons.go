@@ -149,12 +149,16 @@ type uncoveredGroup struct {
 }
 
 type weaponReview struct {
-	Wishlist  map[string]any            `json:"wishlist"`
-	Summary   map[string]int            `json:"summary"`
-	ByPlace   map[string]map[string]int `json:"by_location"`
-	NotGod    []weaponPiece             `json:"not_god_roll,omitempty"`
-	Uncovered []uncoveredGroup          `json:"not_covered,omitempty"`
-	Notes     []string                  `json:"notes,omitempty"`
+	Wishlist map[string]any            `json:"wishlist"`
+	Summary  map[string]int            `json:"summary"`
+	ByPlace  map[string]map[string]int `json:"by_location"`
+	// Equipped weapons are judged and listed separately, with their perks; they are not part of Summary or
+	// the review lists, which are about what you might dismantle.
+	EquippedSummary map[string]int   `json:"equipped_summary,omitempty"`
+	Equipped        []weaponCopy     `json:"equipped,omitempty"`
+	NotGod          []weaponPiece    `json:"not_god_roll,omitempty"`
+	Uncovered       []uncoveredGroup `json:"not_covered,omitempty"`
+	Notes           []string         `json:"notes,omitempty"`
 }
 
 func reviewWeaponPieces(weapons []weaponPiece, wl *wishlist, idx *armorIndex, mode uint8, limit int) weaponReview {
@@ -178,7 +182,11 @@ func reviewWeaponPieces(weapons []weaponPiece, wl *wishlist, idx *armorIndex, mo
 		}
 		rev.ByPlace[place][v]++
 		if w.equipped {
-			rev.Summary["equipped_not_judged"]++
+			if rev.EquippedSummary == nil {
+				rev.EquippedSummary = map[string]int{}
+			}
+			rev.EquippedSummary[v]++
+			rev.Equipped = append(rev.Equipped, describeCopy(w, v, idx))
 			continue
 		}
 		rev.Summary[v]++
@@ -218,7 +226,8 @@ func reviewWeaponPieces(weapons []weaponPiece, wl *wishlist, idx *armorIndex, mo
 	modeName := map[uint8]string{0: "any", tagPvE: "pve", tagPvP: "pvp"}[mode]
 	rev.Wishlist = map[string]any{"rolls": wl.lines, "weapons": len(wl.rules), "mode": modeName}
 	rev.Notes = append(rev.Notes,
-		"Read-only: nothing was moved, locked or deleted. Equipped weapons are counted but never listed for review.",
+		"Read-only: nothing was moved, locked or deleted. Equipped weapons are judged and listed under `equipped` (with their perks); they are not counted in `summary` or the review lists.",
+		"On a god_roll weapon, active_is_god_roll=false means the roll is available among its options but not currently selected.",
 		"not_god_roll = the list covers this weapon but not this roll. not_covered = the list has no entry, which does not mean the roll is bad.",
 		"matched_by=name means the list entry was found by weapon name (a reissue with a different hash), so treat that verdict as lower confidence.",
 		"DIM does this natively with a wish list loaded: search `is:weapon -is:wishlist -is:wishlistunknown` (not on list) or `is:wishlistunknown` (not covered).")
