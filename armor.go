@@ -46,7 +46,7 @@ type armorDef struct {
 }
 
 // indexFormat is bumped when the cached index gains fields, so an older cache is rebuilt.
-const indexFormat = 3
+const indexFormat = 5
 
 type armorIndex struct {
 	Format    int                  `json:"format"`
@@ -56,6 +56,7 @@ type armorIndex struct {
 	Weapons   map[uint32]weaponDef `json:"weapons,omitempty"`
 	Perks     map[uint32]uint32    `json:"perks,omitempty"`      // plug hash -> equivalence class (same name + category)
 	PerkNames map[uint32]string    `json:"perk_names,omitempty"` // equivalence class -> perk name
+	PerkCats  map[uint32]string    `json:"perk_cats,omitempty"`  // equivalence class -> plug category (the slot)
 }
 
 func cacheFile() string {
@@ -117,7 +118,8 @@ func (c *Client) armorIndex(ctx context.Context, refresh bool) (*armorIndex, err
 		Response struct {
 			Version string `json:"version"`
 			Paths   map[string]struct {
-				Items string `json:"DestinyInventoryItemDefinition"`
+				Items        string `json:"DestinyInventoryItemDefinition"`
+				Collectibles string `json:"DestinyCollectibleDefinition"`
 			} `json:"jsonWorldComponentContentPaths"`
 		} `json:"Response"`
 	}
@@ -153,12 +155,43 @@ func (c *Client) armorIndex(ctx context.Context, refresh bool) (*armorIndex, err
 	if len(parsed.Armor) == 0 {
 		return nil, fmt.Errorf("manifest parse: no armor found")
 	}
+	// Drop sources live in the (much smaller) collectible definitions. Best effort: without them weapons just
+	// have no source text.
+	if cp := mf.Response.Paths["en"].Collectibles; strings.HasPrefix(cp, contentPrefix) && !strings.Contains(cp, "..") {
+		if src, err := c.fetchCollectibleSources(ctx, cp); err != nil {
+			fmt.Fprintln(os.Stderr, "warning: drop sources unavailable:", err)
+		} else {
+			for h, w := range parsed.Weapons {
+				if s := src[w.Coll]; s != "" {
+					w.Source = s
+				}
+				w.Coll = 0
+				parsed.Weapons[h] = w
+			}
+		}
+	}
 	c.idx = &armorIndex{Format: indexFormat, Version: mf.Response.Version, Built: time.Now(),
-		Items: parsed.Armor, Weapons: parsed.Weapons, Perks: parsed.Perks, PerkNames: parsed.PerkNames}
+		Items: parsed.Armor, Weapons: parsed.Weapons, Perks: parsed.Perks, PerkNames: parsed.PerkNames, PerkCats: parsed.PerkCats}
 	if err := saveArmorIndex(path, c.idx); err != nil {
 		fmt.Fprintln(os.Stderr, "warning: cannot cache armor index:", err)
 	}
 	return c.idx, nil
+}
+
+func (c *Client) fetchCollectibleSources(ctx context.Context, path string) (map[uint32]string, error) {
+	req, err := http.NewRequestWithContext(ctx, "GET", siteURL+path, nil)
+	if err != nil {
+		return nil, err
+	}
+	resp, err := (&http.Client{Timeout: 5 * time.Minute}).Do(req)
+	if err != nil {
+		return nil, err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != 200 {
+		return nil, fmt.Errorf("HTTP %d", resp.StatusCode)
+	}
+	return parseCollectibleSources(io.LimitReader(resp.Body, 512<<20))
 }
 
 // ---- profile parsing and filtering (pure, unit-tested) ----

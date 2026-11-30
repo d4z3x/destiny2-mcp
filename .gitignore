@@ -2,3 +2,4 @@ destiny2-mcp
 *.test
 .env
 .DS_Store
+._*

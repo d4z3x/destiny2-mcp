@@ -1,6 +1,6 @@
 # destiny2-mcp
 
-MCP server for the Bungie.net Destiny 2 API, read-only except `equip_armor` (18 API tools plus `get_auth_status`, `list_armor`, `best_armor_set`, `review_armor`, `review_weapons` and `equip_armor`: profiles, characters, items, Bungie Name search, activity
+MCP server for the Bungie.net Destiny 2 API, read-only except `equip_armor` (18 API tools plus `get_auth_status`, `list_armor`, `best_armor_set`, `review_armor`, `review_weapons`, `find_god_rolls` and `equip_armor`: profiles, characters, items, Bungie Name search, activity
 history, manifest definitions, milestones, vendors, historical stats, leaderboards, clans, PGCR).
 
 Go port of [DevNvll/destiny-mcp](https://github.com/DevNvll/destiny-mcp) (MIT; see [LICENSE](LICENSE)). stdio only, so no WebSocket listener.
@@ -102,8 +102,21 @@ URL or local file to use another (this adds raw.githubusercontent.com as a host 
 cached on disk for 24h). It reports each weapon as `god_roll`, `not_god_roll` or `not_covered` (the list has no
 entry, which doesn't mean the roll is bad), and for every `not_god_roll` it names the perks the closest list roll
 has that yours lacks. `mode` can be `pve` or `pvp`. Perks are compared by name and category, so Enhanced and base
-versions count as the same perk; weapons reissued under a new hash are matched by name and flagged
+versions count as the same perk. Pass `weapon` (e.g. `"Pluperfect"`; partial names work) to check just that
+weapon: every owned copy, equipped ones included, with its location, power, selected perks (`active_perks`), all
+perks it can swap to, the list roll it satisfies (`matched_roll`, `matched_notes`, `active_is_god_roll`) or the
+perks the closest roll has that it lacks; weapons reissued under a new hash are matched by name and flagged
 `matched_by: name` (lower confidence). Equipped weapons are counted but never judged.
+
+**find_god_rolls** looks up the god rolls for one weapon by name (`weapon: "Fatebringer"`), from the same wish list,
+with no account or sign-in needed. Each roll in the result is a set of perk names (a copy needs all of them), with
+PvE/PvP tags and the list author's notes when present. Matching is case-insensitive; a partial name returns every
+weapon containing all the words. `by_slot` groups every perk the list accepts by slot (barrel, magazine,
+trait...). Big lists enumerate nearly every combination, so when some rolls carry author notes, `highlighted` gives
+the perks from just those curated rolls and `god_rolls` lists them first. The game doesn't separate trait column 1 from 2,
+so both show as `trait`, and wish lists don't cover masterworks. It also reports `drops_from`, the game's own source text for the weapon (raid,
+activity, vendor, destination...), taken from the manifest's collectible definitions (one extra, small download when
+the item index is rebuilt); weapons the game gives no source for simply omit it. `mode` (`pve`/`pvp`), `max_weapons` and `max_rolls` narrow the output.
 
 **review_armor** sorts armor per class into `keep`, `spare` and `dominated`. A piece is *dominated* when another
 piece in the same slot is at least as good in all six stats (exotics are only compared with the same exotic); the

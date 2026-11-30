@@ -31,6 +31,7 @@ const wishlistFreshness = 24 * time.Hour
 type wlRule struct {
 	perks []uint32 // raw perk hashes as written in the list
 	tags  uint8    // 0 = no PvE/PvP tag (counts for both)
+	notes string   // free text after "#notes:", if any
 }
 
 type wishlist struct {
@@ -61,6 +62,10 @@ func parseWishlist(r io.Reader) (*wishlist, error) {
 				}
 			}
 			body = body[:i]
+		}
+		var notes string
+		if i := strings.Index(body, "#notes:"); i >= 0 {
+			notes = strings.TrimSpace(body[i+len("#notes:"):])
 		}
 		if i := strings.Index(body, "#"); i >= 0 {
 			body = body[:i]
@@ -103,7 +108,7 @@ func parseWishlist(r io.Reader) (*wishlist, error) {
 		if !ok || negative {
 			continue
 		}
-		wl.rules[item] = append(wl.rules[item], wlRule{perks: perks, tags: tags})
+		wl.rules[item] = append(wl.rules[item], wlRule{perks: perks, tags: tags, notes: notes})
 		wl.lines++
 	}
 	return wl, sc.Err()

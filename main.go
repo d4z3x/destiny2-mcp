@@ -481,6 +481,7 @@ func main() {
 	s.AddTool(equipTool(c))
 	s.AddTool(reviewArmorTool(c))
 	s.AddTool(reviewWeaponsTool(c))
+	s.AddTool(findGodRollsTool(c))
 	// Warm the armor index in the background so the first list_armor call is fast.
 	go func() { _, _ = c.armorIndex(context.Background(), false) }()
 

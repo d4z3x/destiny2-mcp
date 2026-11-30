@@ -30,6 +30,9 @@ type weaponPiece struct {
 	Missing []string `json:"closest_roll_missing,omitempty"`
 
 	hash       uint32
+	matched    *wlRule  // the list roll a god_roll copy satisfies
+	active     []uint32 // plugs currently selected on the weapon
+	allPlugs   []uint32 // selected plugs plus every option the weapon can swap to
 	equipped   bool
 	postmaster bool
 	perks      map[uint64]bool
@@ -61,12 +64,15 @@ func gatherWeapons(p *profileResp, idx *armorIndex) []weaponPiece {
 		}
 		for _, sk := range ic.Sockets.Data[s.it.InstanceID].Sockets {
 			if sk.PlugHash != 0 {
+				w.active = append(w.active, sk.PlugHash)
+				w.allPlugs = append(w.allPlugs, sk.PlugHash)
 				w.perks[perkKey(idx, sk.PlugHash)] = true
 			}
 		}
 		for _, plugs := range ic.ReusablePlugs.Data[s.it.InstanceID].Plugs {
 			for _, pl := range plugs {
 				if pl.PlugItemHash != 0 {
+					w.allPlugs = append(w.allPlugs, pl.PlugItemHash)
 					w.perks[perkKey(idx, pl.PlugItemHash)] = true
 				}
 			}
@@ -115,6 +121,8 @@ func judgeWeapon(w *weaponPiece, wl *wishlist, idx *armorIndex, byName map[strin
 		}
 		if len(missing) == 0 {
 			w.Missing = nil
+			rr := r
+			w.matched = &rr
 			return wvGod
 		}
 		if best < 0 || len(missing) < best {
@@ -217,7 +225,7 @@ func reviewWeaponPieces(weapons []weaponPiece, wl *wishlist, idx *armorIndex, mo
 	return rev
 }
 
-func (c *Client) reviewWeapons(ctx context.Context, mt int64, mid string, mode uint8, limit int, refresh, refreshList bool, extra ...string) (string, error) {
+func (c *Client) reviewWeapons(ctx context.Context, mt int64, mid string, mode uint8, limit int, weapon string, refresh, refreshList bool, extra ...string) (string, error) {
 	idx, err := c.armorIndex(ctx, refresh)
 	if err != nil {
 		return "", err
@@ -232,6 +240,15 @@ func (c *Client) reviewWeapons(ctx context.Context, mt int64, mid string, mode u
 	p, err := c.fetchProfile(ctx, mt, mid, "102,200,201,205,300,305,310")
 	if err != nil {
 		return "", err
+	}
+	if strings.TrimSpace(weapon) != "" {
+		look := lookupWeaponCopies(gatherWeapons(p, idx), wl, idx, mode, weapon)
+		look.Wishlist["source"] = src
+		look.Notes = append(extra, look.Notes...)
+		if len(p.Response.ProfileInventory.Data.Items) == 0 && p.Response.ProfileInventory.Privacy == 2 {
+			look.Notes = append(look.Notes, "vault is private: sign in with `destiny2-mcp auth` to include it")
+		}
+		return marshalCompact(look), nil
 	}
 	rev := reviewWeaponPieces(gatherWeapons(p, idx), wl, idx, mode, limit)
 	rev.Wishlist["source"] = src
@@ -250,6 +267,7 @@ func reviewWeaponsTool(c *Client) (mcp.Tool, server.ToolHandlerFunc) {
 			"'not_covered' = the list has no entry for the weapon (not necessarily bad). Equipped weapons are not judged."),
 		optMT, optMID,
 		mcp.WithString("mode", mcp.Enum("any", "pve", "pvp"), mcp.Description("Count only PvE or PvP rolls as god rolls (default any)")),
+		mcp.WithString("weapon", mcp.Description("Only look at this weapon (e.g. \"Pluperfect\"): judges every owned copy, equipped ones included, and shows each copy's perks, the list roll it satisfies or the perks it lacks. Partial names work.")),
 		mcp.WithNumber("limit", mcp.Description("Max weapons listed per category (default 100)")),
 		mcp.WithBoolean("refresh", mcp.Description("Force re-download of the item definitions")),
 		mcp.WithBoolean("refresh_wishlist", mcp.Description("Force re-download of the wish list (normally cached 24h)")),
@@ -283,7 +301,8 @@ func reviewWeaponsTool(c *Client) (mcp.Tool, server.ToolHandlerFunc) {
 		}
 		refresh, _ := a["refresh"].(bool)
 		refreshList, _ := a["refresh_wishlist"].(bool)
-		out, err := c.reviewWeapons(ctx, mt, mid, mode, limit, refresh, refreshList, extra...)
+		weapon, _ := a["weapon"].(string)
+		out, err := c.reviewWeapons(ctx, mt, mid, mode, limit, weapon, refresh, refreshList, extra...)
 		if err != nil {
 			return fail(err)
 		}
